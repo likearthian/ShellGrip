@@ -21,8 +21,8 @@ var notTakenAfter = 5 * time.Second
 
 // Paste pastes text, as PasteData does: bracketed when the program asks
 // (mode 2004), so that it does not run as commands as it would typed, or
-// offered to a program that reads the clipboard itself (mode 5522), which
-// reads it as text/plain.
+// offered as text/plain to a program that only asks for clipboard paste
+// events (mode 5522).
 func (t *Terminal) Paste(text string) {
 	if text != "" {
 		t.PasteData(transfer.TextData(text))
@@ -33,8 +33,10 @@ func (t *Terminal) Paste(text string) {
 // that reads the clipboard itself (mode 5522, the Kitty clipboard
 // protocol, as programs that take images do) is offered d's formats as
 // MIME types (a file list as text/uri-list) and reads those it wants,
-// even over SSH; any other gets d's text (transfer.Text), bracketed when
-// it asks (mode 2004). With no text but other formats, as only an image,
+// even over SSH. When both modes are enabled, plain-text-only offers use
+// bracketed paste (mode 2004) so the focused input handles the text.
+// Other programs get d's text (transfer.Text), bracketed when they ask.
+// With no text but other formats, as only an image,
 // a program that asks for bracketed pastes gets an empty one, as VS
 // Code's terminal sends, and any other nothing.
 //
@@ -115,14 +117,15 @@ func (t *Terminal) pasteData(d transfer.Data, held []transfer.Format) {
 	}
 	var data []byte
 	var status PasteStatus = -1
-	if len(o.mimes) > 0 && t.term.PasteEvent(o.mimes) {
+	bracketed := t.term.Mode(vt.ModeBracketedPaste)
+	plainText := len(o.mimes) == 1 && o.mimes[0] == string(transfer.Text)
+	if len(o.mimes) > 0 && !(bracketed && plainText) && t.term.PasteEvent(o.mimes) {
 		// The event went to the input queue; the offer waits for the
 		// program's read.
 		t.offer = o
 		status = PasteOffered
 	} else {
 		text, _ := o.data.Read(transfer.Text)
-		bracketed := t.term.Mode(vt.ModeBracketedPaste)
 		switch {
 		case len(text) > 0:
 			data = vt.EncodePaste(string(text), bracketed)

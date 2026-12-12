@@ -150,16 +150,16 @@ func TestCtrlVPaste(t *testing.T) {
 		modifiers = []ui.Modifiers{ui.Ctrl, ui.Super}
 	}
 	for _, mods := range modifiers {
-		for _, bracketed := range []bool{false, true} {
+		for _, modes := range []string{"", "\x1b[?2004h", "\x1b[?2004h\x1b[?5522h"} {
 			term, tt := selectionTerminal(t, false)
-			if bracketed {
-				term.Feed([]byte("\x1b[?2004h"))
+			if modes != "" {
+				term.Feed([]byte(modes))
 				tt.Frame()
 			}
 			tt.SetClipboard("pasted é漢🙂")
 			tt.Key(mods, ui.KeyV)
 			want := "pasted é漢🙂"
-			if bracketed {
+			if modes != "" {
 				want = "\x1b[200~" + want + "\x1b[201~"
 			}
 			conn := term.opts.Conn.(*selectionTestConn)
@@ -172,7 +172,7 @@ func TestCtrlVPaste(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("paste with modifiers %v (bracketed=%v) wrote %q, want %q", mods, bracketed, got, want)
+					t.Fatalf("paste with modifiers %v and modes %q wrote %q, want %q", mods, modes, got, want)
 				}
 				time.Sleep(time.Millisecond)
 			}

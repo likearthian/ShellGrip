@@ -1,7 +1,7 @@
 {
   "name": "ShellGrip",
   "identifier": "dev.shellgrip.app",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "copyright": "A native terminal workspace, forked from GoRex and built with MyGo",
   "out": "build",
   "icon": "internal/app/assets/icon.png",

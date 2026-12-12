@@ -70,7 +70,7 @@ ShellGrip is a multi-tab, split-pane terminal emulator forked from [GoRex](https
 
 ### Terminal, Themes & Settings
 
-- **Ghostty VT renderer:** Supports Kitty graphics (including Unicode image placeholders), clipboard image paste, draggable scrollback bar, smooth mouse-wheel scrolling (respecting reduced-motion), and `Ctrl`/`Cmd`+wheel font zooming across all panes.
+- **Ghostty VT renderer:** Supports Kitty graphics (including Unicode image placeholders), clipboard image paste, draggable scrollback bar, smooth mouse-wheel scrolling (respecting reduced-motion), and `Ctrl`/`Cmd`+wheel font zooming across all panes. Plain-text clipboard pastes use bracketed paste when the terminal program enables it, including in Oh My Pi (`omp`).
 - **Appearance & themes:** Light and dark app appearances with bundled JetBrains Mono, optional translucent window chrome (Mica Alt on supported Windows 11 builds), and a searchable library of bundled Ghostty terminal themes with live previews and ANSI swatches.
 - **Settings GUI:** Configure appearance, font family and size (8–32 pt), default shell, active-pane highlighting, minimum text contrast, scroll speed, scrollback capacity (10–100 MiB per pane), and macOS Option-as-Alt.
 - **Copy on select:** Enabled by default (toggle in **Settings ▸ Clipboard**). Highlight text, double-click a word, or triple-click a line to copy with a character-count toast confirmation. Hold `Shift` to select when a terminal program captures the mouse.
