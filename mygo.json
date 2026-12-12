@@ -1,9 +1,14 @@
 {
   "name": "ShellGrip",
   "identifier": "dev.shellgrip.app",
-  "version": "0.7.3",
+  "version": "0.7.7",
   "copyright": "A native terminal workspace, forked from GoRex and built with MyGo",
   "out": "build",
+  "icon": "internal/app/assets/icon.png",
   "buildCommand": "go run ./tools/mkwslwatch",
-  "macos": { "minimumSystemVersion": "13.0" }
+  "macos": { "minimumSystemVersion": "13.0" },
+  "updates": {
+    "publicKey": "i4pnaHGXGqG9cZR3olgkaYqsg6G8Fk3sgJhfuDu679I=",
+    "github": "likearthian/ShellGrip"
+  }
 }

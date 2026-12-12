@@ -14,7 +14,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile("resources/icon.png", data, 0o644); err != nil {
+	if err := os.WriteFile("internal/app/assets/icon.png", data, 0o644); err != nil {
 		log.Fatal(err)
 	}
 }

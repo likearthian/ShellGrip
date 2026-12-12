@@ -9,11 +9,11 @@
 One process:
 
 ```
-GUI (root package main, MyGo ui) → Pane{term, sess} → internal/session (PTY + shell) → programs
+GUI (internal/app, MyGo ui) → Pane{term, sess} → internal/session (PTY + shell) → programs
                                    Layout ⇄ layout.json
 ```
 
-- `main()` dispatch order (`main.go`): `SHELLGRIP_ASKPASS_SECRET` set → git askpass mode (`runAskpass`, `git_auth.go`); else set `SHELLGRIP_DIR` from the app data dir, `registerFonts()`, `loadSettings()`, then `App.open()` creates the window with `Content: ui.View(a.view)`, restores the saved layout with new shells, and closes the app with it (`beforeQuit`/`beforeClose` in `quit.go`).
+- `app.Run()` dispatch order (`internal/app/app.go`): `SHELLGRIP_ASKPASS_SECRET` set → git askpass mode (`runAskpass`, `git_auth.go`); else set `SHELLGRIP_DIR` from the app data dir, `registerFonts()`, `loadSettings()`, then `App.open()` creates the window with `Content: ui.View(a.view)`, restores the saved layout with new shells, and closes the app with it (`beforeQuit`/`beforeClose` in `quit.go`).
 - **Quit semantics:** closing the window quits. When a pane runs a program (`!info.Idle`) or an SSH connection is open, `workSummary()` (`quit.go`) stops the quit and a native `Dialog.Message` asks; tests answer through `App.askQuit`.
 - **Immediate-mode UI, NOT bubbletea.** `func (a *App) view(c *ui.Context)` (`view.go`) rebuilds the UI each frame via `ui.Column/Row/Box/...` builders. There is no Model/Update/Init.
 - **Async pattern:** mutations from goroutines go through `a.post(fn)` / `a.later(c, fn)` and drain in `runPosted()` at the top of every frame (`state.go`); terminal callbacks and the per-pane `watch()` goroutines marshal via `a.onUI(fn)` (window `Update`, or `post` in a view without one); `watch()` ticks 500 ms calling `sess.Info()`; view-level timers use `c.After(...)` (e.g. 2 s file-tree/git refresh; `gitRefreshInterval=4s`, `gitWSLRefreshInterval=12s` in `git.go`).
@@ -24,23 +24,22 @@ GUI (root package main, MyGo ui) → Pane{term, sess} → internal/session (PTY 
 
 | Path | Purpose |
 |---|---|
-| root `package main` | whole GUI: `state.go` (App/tabs/panes), `view.go`/`tabs.go`/`host.go`/`commands.go` (UI), `programs.go` (program names/glyphs/tile colors), `style.go`/`themes.go`/`settings.go` (colors/fonts/themes/prefs), `git.go`/`gitmenu.go`/`git_auth.go`/`scm.go`/`scm_graph.go` (git+SCM), `preview*.go`/`filetree*.go` (previews, tree), `profiles*.go`/`directories*.go` (shells, cwd), `vscode*.go`,
-`ssh.go`/`ssh_settings.go`/`ssh_bootstrap.go` (saved SSH tabs, import of `~/.ssh/config`, folder hook),
-`sftp*.go` (the SFTP connection and the remote file tree of SSH tabs),
-`quit.go`/`clipboard.go`/`debug.go` |
+| root `package main` | MyGo entry point; embeds `mygo.json` and delegates to `app.Run` |
+| `internal/app/` | native UI, workspace state, settings and updates, file tree and editor, Git/SCM, SSH/SFTP, and VS Code integration |
+| `internal/relay/` | shared Linux watcher protocol, startup timeout, bounded diagnostics, and process cleanup |
 | `internal/session/` | the panes' sessions: `New`/`Close`/`Info`, PTY + process inspection per OS (`pty_*.go`, `proc_*.go`), the host's details |
 | `internal/appdir/` | `Dir()`: the app's data directory (`SHELLGRIP_DIR`) |
 | `internal/terminal/` | **vendored copy** of MyGo's terminal plugin (see `UPSTREAM.md`); sub-`internal/pty`, `internal/vt` (purego FFI to libghostty-vt), `library.go` (lib load/download) |
-| `assets/` | embedded SVG icons (Lucide), brand SVGs (Simple Icons), JetBrains Mono + Inter fonts |
-| `resources/` | `icon.png` (embedded by `programs.go` for the About dialog), logo iterations + AI prompt provenance `.md` files |
-| `tools/mkicon/` | copies `resources/gorex-terminal-logo-v3.png` → `resources/icon.png` |
+| `internal/app/assets/` | embedded SVG icons (Lucide), brand SVGs (Simple Icons), JetBrains Mono and Inter fonts, and the app icon |
+| `resources/` | packaging resources, logo iterations and prompt provenance |
+| `tools/mkicon/` | copies `resources/gorex-terminal-logo-v3.png` to `internal/app/assets/icon.png` |
 | `tools/wslwatch/`, `tools/mkwslwatch/` | Linux inotify relay and its static amd64/arm64 builder; generated binaries live in ignored `resources/wslwatch/` and ship with app bundles for WSL and Linux SSH hosts |
 | `build/`, `.mygo/` | gitignored build/dev output (exes, `ghostty-vt.dll`, caches) |
 | `docs/` | only `screenshot.png` |
 
 ## Development Commands
 
-No CI, no Makefile/scripts — these are the workflow:
+Run these commands from the module root. The desktop release workflow lives in `.github/workflows/desktop-release.yml`.
 
 ```sh
 go tool mygo dev        # "ShellGrip Dev": hot rebuild+restart; own data dir "ShellGrip Dev"
@@ -51,29 +50,29 @@ go run ./tools/mkwslwatch # prepare Linux relays for WSL dev/tests; mygo build r
 go get -tool github.com/egoist/mygo/cmd/mygo@latest   # update MyGo + CLI together
 ```
 
-Single test: `go test -run TestLoadGitRepo .`; subpackages: `go test ./internal/session/ ./internal/terminal/`; benchmarks: `go test -bench . -run '^$' .`.
+Single test: `go test -run TestLoadGitRepo ./internal/app`; subpackages: `go test ./internal/session/ ./internal/terminal/`; benchmarks: `go test -bench . -run '^$' ./internal/app`.
 
 ## Code Conventions & Common Patterns
 
-- **Platform splits:** `*_windows.go` (implicit via filename) paired with `*_unix.go` carrying `//go:build !windows` (`directories_*`, `profiles_*`, `filetree_actions_*`). `internal/session` uses `//go:build darwin || linux` for `host_unix.go`/`pty_unix.go` and filename-only `*_windows.go`. The const `windowsProfiles` (`profiles_windows.go`/`profiles_unix.go`) is the runtime switch used throughout root code; `runtime.GOOS == "windows"` sets `ownControls` (frameless window, custom min/max/close).
+- **Platform splits:** `*_windows.go` (implicit via filename) paired with `*_unix.go` carrying `//go:build !windows` (`directories_*`, `profiles_*`, `filetree_actions_*`). `internal/session` uses `//go:build darwin || linux` for `host_unix.go`/`pty_unix.go` and filename-only `*_windows.go`. The const `windowsProfiles` (`profiles_windows.go`/`profiles_unix.go`) is the runtime switch used throughout `internal/app`; `runtime.GOOS == "windows"` sets `ownControls` (frameless window, custom min/max/close).
 - **NEVER introduce cgo.** FFI is purego only, gated to amd64/arm64 (`internal/terminal/internal/vt/ffi.go` build tag; `ffi_other.go` stub panics).
-- **Naming:** root symbols are unexported lowercase (`loadGitRepo`, `gitChip`, `sourceControlPanel`); nearly everything is a `(a *App)` method; commands are package-level singletons `cmdXxx` with `Title`/`Accel`/`Keys`/`Other`/`Run`/`Hidden`. Exported APIs live in `internal/{session,terminal,appdir}` only.
+- **Naming:** app internals use unexported lowercase names (`loadGitRepo`, `gitChip`, `sourceControlPanel`); nearly everything is a `(a *App)` method; commands are package-level singletons `cmdXxx` with `Title`/`Accel`/`Keys`/`Other`/`Run`/`Hidden`. The root launcher calls `app.Run`. Supporting packages expose only the APIs their callers need.
 - **Shortcuts convention (invariant):** off macOS, app shortcuts are `Ctrl+Shift+<letter>` (the terminal owns bare Ctrl+letter); paste is `Ctrl+V`, copy `Ctrl+Shift+C`; **no shortcut ever combines Ctrl+Alt** (AltGr typing). Rebinds keyed `GOOS+"/"+Title` in `settings.json.shortcuts`; empty string disables.
 - **Errors:** return `error`, sentinel vars (`errUnsupported`, `errWSLExtensionMissing`, `pty.ErrClosed`); surface via `a.err` banner + `log.Printf` + `mygo.Dialog.Error`. `panic` only at init for embedded asset/font registration.
 - **State:** no DI framework; package globals (`prefs`, `termFont`, `terminalLight/Dark`, git caches, `svgs`, `fades`). Cross-goroutine fields use `atomic.Int64/Bool`; caches guarded by `sync.Mutex`.
 - **Comments:** dense, lowercase, declarative sentence-style doc comments with inline rationale. Match this voice.
-- **Embeds:** `//go:embed assets/icons/*.svg assets/brands/*.svg` and `resources/icon.png` (`programs.go`), fonts (`style.go`), `mygo-plugin.json` (`internal/terminal/`).
+- **Embeds:** `//go:embed assets/icons/*.svg assets/brands/*.svg` and `assets/icon.png` (both relative to `internal/app/programs.go`), fonts (`internal/app/style.go`), `mygo-plugin.json` (`internal/terminal/`).
 - **Data dir files** live in `appdir.Dir()` (`SHELLGRIP_DIR` override; else `~/Library/Application Support/ShellGrip[ Dev]` / `%AppData%\ShellGrip`): `layout.json`, `settings.json`, `ssh.json` — dirs `0700`, files `0600`. Never let dev and production builds share a data dir.
 - **Vendored terminal plugin:** `internal/terminal` mirrors `github.com/egoist/mygo/plugins/terminal` at the pinned version. On MyGo updates, re-sync production files and `internal/download`, and re-apply local deltas per `internal/terminal/UPSTREAM.md` (English labels, import paths, keybindings). Copy-on-select uses upstream's enum and `OnCopy`; ShellGrip filters program copies and handles `OnZoom` to keep all panes' saved font size in step.
 - **Git execution:** backend-side via `gitOutput` (4 s timeout, 12 s for WSL; WSL panes run `wsl.exe -d <distro> git …`), never by typing into the pane shell. Ref inputs validated against `gitRefNamePattern`/`gitRevisionPattern`. Credentials handled by re-execing the binary as askpass with `SHELLGRIP_ASKPASS_SECRET` (0600 secret file).
 
 ## Important Files
 
-- `main.go` — entry point, app/window/askpass dispatch, `SHELLGRIP_DIR`/`SHELLGRIP_DEBUG` wiring.
+- `main.go` is the launcher. `internal/app/app.go` handles app/window/askpass dispatch and `SHELLGRIP_DIR`/`SHELLGRIP_DEBUG` wiring.
 - `go.mod` / `mygo.json` — module `shellgrip`, `go 1.27.3`, MyGo 0.10.0 pinned via `tool` directive; app identity/version/out-dir manifest. `main.go` embeds `mygo.json`; `appVersion()` prefers the packaged `mygo.App.Version()` and falls back to the manifest (source/dev runs). No ldflags stamping.
-- `state.go`, `view.go`, `commands.go`, `shortcuts.go` — App state, immediate-mode view, command/palette/keybinding system.
-- `quit.go` — closing quits: `beforeQuit`/`beforeClose`, the work that stops a quit, and the dialog that asks about it.
-- `git.go`, `scm.go`, `gitmenu.go`, `git_auth.go` — git plumbing and SCM UI.
+- `internal/app/state.go`, `view.go`, `commands.go`, `shortcuts.go` — App state, immediate-mode view, command/palette/keybinding system.
+- `internal/app/quit.go` — closing quits: `beforeQuit`/`beforeClose`, the work that stops a quit, and the dialog that asks about it.
+- `internal/app/git.go`, `scm.go`, `gitmenu.go`, `git_auth.go` — git plumbing and SCM UI.
 - `internal/session/session.go` — `New`/`Read`/`Write`/`Resize`/`Close`/`Info` of a pane's session; `Info` reports the foreground program and its directory.
 - `internal/session/host.go`, `host_unix.go`, `host_windows.go` — the host chip's details, read once at startup.
 - `internal/terminal/library.go`, `internal/terminal/mygo-plugin.json` — libghostty-vt resolution: `$MYGO_GHOSTTY_VT` → app resources → beside exe → user-cache download (SHA-256 verified); pinned to an exact ghostty commit.

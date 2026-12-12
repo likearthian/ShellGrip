@@ -38,21 +38,25 @@ ShellGrip is a multi-tab, split-pane terminal emulator forked from [GoRex](https
 - **Context actions:** Right-click any file or folder to copy its full or relative path, open HTML files in the default browser, or open folders in VS Code.
 - **Low-overhead live updates:**
   - **Local:** Native filesystem watchers with 30-second safety checks (2-second polling fallback while starting or on error). Changes automatically invalidate affected Git caches.
+  - Local and WSL directory watches wait briefly for tab selection to settle before switching folders.
+  - WSL and SSH watchers fall back to polling if the relay fails to start within 20 seconds. ShellGrip keeps only the latest 16 KiB of relay diagnostics.
   - **WSL & Linux SSH:** Uses a small static Go `inotify` relay (packaged for Linux `amd64` and `arm64`, requiring neither Go nor Python on the target). Installed to the user cache and verified by SHA-256. Watches recursively without following symlinks, skips `node_modules`, and falls back to polling if the 8,192-directory limit is exceeded. SSH deployment runs in the background over SFTP while polling remains available.
 
 ### File Previews
 
-- **Rich read-only viewer:** Click any file in the tree, or `Cmd`/`Ctrl`-click a file path printed in the terminal (including `file:line:column` links) to preview it in-place without disturbing your shell. Press `Escape` to return.
+- **Rich file viewer:** Click any file in the tree, or `Cmd`/`Ctrl`-click a file path printed in the terminal (including `file:line:column` links) to preview it in-place without disturbing your shell. Press `Escape` to return.
+- **Edit in place:** Choose **Edit** to open the source of a supported text file, including Markdown and SVG. Choose **Save** (⌘S on macOS, Ctrl+Shift+S elsewhere), then **Preview** to return to the rendered view. **Discard edits** returns to the preview without writing your changes. Raster images and Git diffs are view-only.
+- **Saving:** Editing works with local and WSL files and with SSH/SFTP servers that support atomic replacement. ShellGrip checks for external changes before saving and keeps your draft on failure. The editor supports up to 2 MiB and 20,000 line breaks. It preserves UTF-8 BOMs, Windows-1252 encoding, and uniform CRLF line endings. Mixed line endings become LF when saved.
 - **Supported formats:**
   - **Source code:** Syntax highlighting and line numbers (UTF-8 and Windows-1252). Files over 40 KB or with lines over 4,096 bytes use a virtualized viewer with background highlighting and bounded line wrapping.
   - **Markdown:** Headings, lists, tables, emphasis, code blocks, and local images (virtualized for documents over 40 blocks).
   - **Images:** PNG, JPEG, GIF, WebP, BMP, TIFF, and SVG (up to 32 MB / 32 MP).
-- **Live reload:** Local, WSL, and remote previews reload automatically on external saves (including atomic replacement saves) while preserving scroll position.
+- **Live reload:** Local, WSL, and remote previews reload automatically on external saves (including atomic replacement saves) while preserving scroll position. Editing pauses live reload until you return to the preview.
 - **Clipboard:** Select text and copy with `⌘C` / `Ctrl+C` or right-click ▸ Copy. Line numbers are excluded, and original tabs/indentation are preserved.
 
 ### Source Control & Git
 
-- **Source Control sidebar:** Switch between **Files** and **Source Control** in the sidebar header or via the command palette. View branch status and upstream ahead/behind counts, write commit messages (`Ctrl+Enter` to commit), and stage/unstage individual files, folders, or all changes in a compact folder tree.
+- **Source Control sidebar:** Switch between **Files** and **Source Control** in the sidebar header or via the command palette. View branch status and upstream ahead/behind counts, write commit messages (`Ctrl+Enter` to commit), and stage/unstage individual files, folders, or all changes in a compact folder tree. Untracked files appear under **Changes**, including files inside new folders.
 - **Side-by-side diff viewer:** Clicking any staged, unstaged, or untracked file opens a native read-only diff with resizable split, word-level highlighting, line numbers, search (`⌘F` / `Ctrl+Shift+F`), go-to-line (`⌃G` / `Ctrl+Shift+G`), and change navigation (`F7` / `Shift+F7`). Binary and metadata-only changes display unified patches.
 - **Commit graph:** Lists recent commits with hashes, subjects, and branch/tag decorations.
 - **Git branch menu:** Click the branch chip in any pane header to search and switch local/remote branches and tags, pull (**Update Project**), commit, push, create branches, or checkout revisions.
@@ -138,7 +142,7 @@ go test ./...
 # Outputs build/<os-arch>/ShellGrip.app + .dmg (macOS) or ShellGrip.exe + Setup (Windows)
 go tool mygo build
 
-# Refresh resources/icon.png from the approved logo
+# Refresh the app icon from the approved logo
 go run ./tools/mkicon
 
 # Update MyGo and its CLI together
@@ -147,13 +151,27 @@ go get -tool github.com/egoist/mygo/cmd/mygo@latest
 
 > **Note:** `internal/terminal` is vendored from MyGo's terminal plugin. After updating MyGo, synchronize it following [`internal/terminal/UPSTREAM.md`](internal/terminal/UPSTREAM.md). Set `SHELLGRIP_DIR` to override the app data directory.
 
+### Desktop updates
+
+Updater-enabled Windows and macOS releases check for updates shortly after launch and once a day while ShellGrip is open. Use **Help → Check for Updates**, **About**, or the command palette to check manually. Choose **Install Update** to install a signed release, then restart when you are ready. If a program, SSH connection, or unsaved file edit is active, finish that work and choose **Restart to Update** in the command palette.
+
+To prepare the first updater-enabled release:
+
+1. Generate a dedicated ShellGrip signing key in its own directory. On Windows, run `go tool mygo keygen -o "$env:APPDATA\mygo\update-keys\shellgrip"`. On macOS or Linux, run `go tool mygo keygen -o "$HOME/.config/shellgrip/update-keys"`. Back up the private key securely. Set `MYGO_UPDATER_PRIVATE_KEY` as a GitHub Actions secret using the contents of `mygo-update.key`. Set the repository variable `SHELLGRIP_UPDATE_PUBLIC_KEY` to the contents of `mygo-update.pub`. Keep the same signing key for later releases.
+2. Use a public GitHub release repository. If the source repository is private or you want a separate feed, set the `SHELLGRIP_RELEASE_REPOSITORY` variable to its `owner/repository` and the `SHELLGRIP_RELEASE_TOKEN` secret to a token with Contents write access there.
+3. For the universal macOS package, set the `MACOS_SIGNING_IDENTITY` variable to the full Developer ID Application identity. Set the `MACOS_CERTIFICATE` (base64-encoded .p12), `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` secrets.
+4. Set the version in `mygo.json` and run **Draft desktop release** from the default branch. Review the Windows x64 and ARM64 installers, universal macOS DMG, and signed update assets before publishing the `desktop-v<version>` draft.
+5. Install the first updater-enabled release manually. Verify delivery by publishing a newer version signed with the same key and updating from the first release.
+
+The workflow injects the update feed and public key into the release build. Local builds without that configuration and `mygo dev` do not check for updates.
+
 ### Opt-in Integration Tests (Windows)
 
 Measure WSL watcher startup, idle CPU, replacement-save latency, and 200-write burst performance against a real distribution:
 
 ```powershell
 $env:SHELLGRIP_TEST_WSL_WATCH = "Ubuntu"
-go test -v -run '^TestWSLFileWatchPerformance$' .
+go test -v -run '^TestWSLFileWatchPerformance$' ./internal/app
 Remove-Item Env:SHELLGRIP_TEST_WSL_WATCH
 ```
 
@@ -161,7 +179,7 @@ Run an end-to-end SSH/SFTP relay loopback test (requires OpenSSH server in the t
 
 ```powershell
 $env:SHELLGRIP_TEST_SSH_WATCH = "Ubuntu"
-go test -v -run '^TestSSHRelayLoopback$' .
+go test -v -run '^TestSSHRelayLoopback$' ./internal/app
 Remove-Item Env:SHELLGRIP_TEST_SSH_WATCH
 ```
 
@@ -171,18 +189,18 @@ Remove-Item Env:SHELLGRIP_TEST_SSH_WATCH
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | Application entry point, window lifecycle, and askpass dispatch |
-| `state.go` | Tabs, binary split tree, panes, and `layout.json` persistence |
-| `view.go`, `tabs.go`, `host.go`, `commands.go` | Immediate-mode UI: title bar, tabs, panes, host popover, menus, command palette |
-| `programs.go` | Foreground program names, glyphs, and tab tile colors |
-| `filetree*.go`, `preview*.go` | File tree sidebar, watchers, and code/Markdown/image previews |
-| `git.go`, `gitmenu.go`, `git_auth.go`, `scm*.go` | Git backend, branch menu, askpass auth, Source Control sidebar, diff viewer, commit graph |
-| `ssh*.go`, `sftp*.go` | Saved SSH connections, `~/.ssh/config` import, SFTP client, and remote file tree |
-| `style.go`, `themes.go`, `settings.go` | Colors, fonts, Ghostty themes, appearance, and preferences |
+| `main.go`, `mygo.json` | Launch ShellGrip and configure MyGo dev builds and release packages |
+| `internal/app` | Native UI, tabs and split panes, layout, commands, settings, and desktop updates |
+| `internal/app/filetree*.go`, `internal/app/preview*.go` | File browser, filesystem watches, previews, and text editing |
+| `internal/app/git*.go`, `internal/app/scm*.go` | Git integration, askpass, Source Control, diffs, and the commit graph |
+| `internal/app/ssh*.go`, `internal/app/sftp*.go` | SSH profiles, config import, SFTP sessions, and remote files |
+| `internal/app/assets` | Embedded fonts and icons, including the icon used by MyGo packaging |
 | `internal/session` | Cross-platform PTY management, foreground process inspection, and host info |
 | `internal/terminal` | Vendored MyGo terminal plugin (`libghostty-vt` over `purego`) |
 | `internal/appdir` | Platform-specific application data directory resolution |
-| `tools/wslwatch`, `tools/mkwslwatch` | Static Linux `inotify` relay and cross-compiler |
+| `internal/relay` | Shared WSL and SSH watcher protocol, process cleanup, and diagnostics |
+| `resources` | Packaging resources, generated relay binaries, and logo source artwork |
+| `tools` | Linux `inotify` relay, cross-compiler, and icon generator |
 
 ---
 

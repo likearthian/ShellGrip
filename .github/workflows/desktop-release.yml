@@ -1,0 +1,114 @@
+name: Draft desktop release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    if: github.ref_name == github.event.repository.default_branch
+    env:
+      SHELLGRIP_RELEASE_PLATFORM: windows/amd64,windows/arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - &build-and-upload
+        name: Build and upload signed updates
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.SHELLGRIP_RELEASE_TOKEN || github.token }}
+          SHELLGRIP_RELEASE_REPOSITORY: ${{ vars.SHELLGRIP_RELEASE_REPOSITORY || github.repository }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          SHELLGRIP_UPDATE_PUBLIC_KEY: ${{ vars.SHELLGRIP_UPDATE_PUBLIC_KEY }}
+        run: |
+          if (!$env:MYGO_UPDATER_PRIVATE_KEY -or !$env:SHELLGRIP_UPDATE_PUBLIC_KEY) {
+            throw 'Configure MYGO_UPDATER_PRIVATE_KEY and SHELLGRIP_UPDATE_PUBLIC_KEY first.'
+          }
+          $repo = $env:SHELLGRIP_RELEASE_REPOSITORY
+          if ($repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+            throw 'SHELLGRIP_RELEASE_REPOSITORY must be a GitHub owner/repository.'
+          }
+          $visibility = gh api "repos/$repo" --jq '.visibility'
+          if ($LASTEXITCODE -ne 0 -or $visibility -ne 'public') {
+            throw 'The desktop update feed needs a public GitHub release repository.'
+          }
+          $manifest = Get-Content mygo.json -Raw | ConvertFrom-Json -AsHashtable
+          if ($manifest.version -notmatch '^\d+\.\d+\.\d+$') {
+            throw 'Set a stable desktop version in mygo.json.'
+          }
+          $tag = "desktop-v$($manifest.version)"
+          $releaseFilter = '.[] | select(.tag_name == "{0}") | .draft' -f $tag
+          $existing = gh api --paginate "repos/$repo/releases" --jq $releaseFilter
+          if ($LASTEXITCODE -ne 0) { throw 'Could not access GitHub Releases.' }
+          if ($existing -eq 'false') {
+            throw "Release $tag is already published. Bump the desktop version first."
+          }
+          $manifest.updates = @{
+            publicKey = $env:SHELLGRIP_UPDATE_PUBLIC_KEY.Trim()
+            github = $repo
+            tagPrefix = 'desktop-v'
+          }
+          if ($IsMacOS) {
+            $manifest.macos.signingIdentity = $env:MACOS_SIGNING_IDENTITY
+            $manifest.macos.notarize = @{
+              keychainProfile = 'shellgrip-notary'
+              keychain = $env:NOTARY_KEYCHAIN
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content mygo.json -Encoding utf8
+          go tool mygo build -platform $env:SHELLGRIP_RELEASE_PLATFORM -upload
+          if ($LASTEXITCODE -ne 0) { throw 'MyGo release build failed.' }
+
+  package-macos:
+    needs: package
+    runs-on: macos-15
+    env:
+      SHELLGRIP_RELEASE_PLATFORM: darwin/universal
+      MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Configure Apple signing and notarization
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          : "${MACOS_SIGNING_IDENTITY:?Set the MACOS_SIGNING_IDENTITY variable}"
+          : "${MACOS_CERTIFICATE:?Set the MACOS_CERTIFICATE secret}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Set the MACOS_CERTIFICATE_PASSWORD secret}"
+          : "${APPLE_ID:?Set the APPLE_ID secret}"
+          : "${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID secret}"
+          : "${APPLE_APP_PASSWORD:?Set the APPLE_APP_PASSWORD secret}"
+
+          keychain="$RUNNER_TEMP/shellgrip-signing.keychain-db"
+          certificate="$RUNNER_TEMP/shellgrip-signing.p12"
+          password="$(openssl rand -base64 24)"
+          echo "::add-mask::$password"
+          trap 'rm -f "$certificate"' EXIT
+          umask 077
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain
+          xcrun notarytool store-credentials shellgrip-notary --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - *build-and-upload
