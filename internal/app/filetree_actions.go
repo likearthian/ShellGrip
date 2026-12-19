@@ -41,17 +41,25 @@ func (a *App) fileTreeContextMenu(c *ui.Context, row ui.Element, root string, en
 func (a *App) fileTreeActions(c *ui.Context, root string, entry fileTreeRow, editor string) []fileTreeAction {
 	relative, err := filepath.Rel(root, entry.path)
 	actions := []fileTreeAction{
-		{label: "Copy Full Path", run: func() {
+		{label: "Copy Full Path", icon: "copy", run: func() {
 			c.WriteClipboard(entry.path)
 			a.selectionCopied(entry.path)
 		}},
-		{label: "Copy Relative Path", disabled: err != nil, run: func() {
+		{label: "Copy Relative Path", icon: "relative-path", disabled: err != nil, run: func() {
 			c.WriteClipboard(relative)
 			a.selectionCopied(relative)
 		}},
 	}
+	if !entry.directory && a.fileTree != nil {
+		pane := a.fileTree.pane
+		if conn, ok := terminalSSHConnection(pane); ok {
+			actions = append(actions, fileTreeAction{}, fileTreeAction{label: "Upload to SSH Host…", icon: "arrow-up", run: func() {
+				a.openTerminalSSHTransfer(pane, conn, entry.path, root)
+			}})
+		}
+	}
 	if !entry.directory && htmlFile(entry.path) {
-		actions = append(actions, fileTreeAction{}, fileTreeAction{label: "Open in Default Browser", run: func() {
+		actions = append(actions, fileTreeAction{}, fileTreeAction{label: "Open in Default Browser", icon: "globe", run: func() {
 			fileURL, err := fileTreeURL(entry.path)
 			if err != nil {
 				a.err = fmt.Sprintf("Could not open HTML file: %v", err)

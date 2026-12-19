@@ -39,13 +39,16 @@ func (p *Pane) splitDirectory() string {
 func (p *Pane) reportedDirectory() string {
 	// A remote shell reports its own directory over OSC 7: it belongs to
 	// the remote tree, not to the local file tree or the saved layout.
-	if p.profile.SSH != nil {
+	if p.profile.SSH != nil || localSSHProcess(p, p.info) {
 		return ""
 	}
 	if p.term == nil {
 		return ""
 	}
 	dir := p.term.Dir()
+	if dir != "" && dir == p.sshReportedDir {
+		return ""
+	}
 	if !p.profile.WSL {
 		dir = nativeDirectory(dir)
 		if windowsProfiles && !filepath.IsAbs(dir) {

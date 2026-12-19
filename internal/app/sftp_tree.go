@@ -207,6 +207,10 @@ func (a *App) remoteTreePanel(c *ui.Context, k *colors, p *Pane, width float32) 
 		if s.session == nil || s.session.fs == nil {
 			a.remoteTreeStatus(c, k, s)
 		}
+		if s.session != nil && s.session.transferStatus != "" {
+			ui.Text(c, s.session.transferStatus).FontSize(11.5).TextColor(k.textMuted).
+				Padding(0, 10, 4, 10).SingleLine().Ellipsis("…").Tooltip(s.session.transferStatus)
+		}
 		root := s.root
 		selected := s.selected
 		if selected == "" {
@@ -346,20 +350,30 @@ func (a *App) remoteTreeContextMenu(c *ui.Context, row ui.Element, s *remoteTree
 		return
 	}
 	actions := []fileTreeAction{
-		{label: "Copy Remote Path", run: func() {
+		{label: "Copy Remote Path", icon: "copy", run: func() {
 			c.WriteClipboard(entry.path)
 			a.selectionCopied(entry.path)
 		}},
 	}
 	if entry.directory {
-		actions = append(actions, fileTreeAction{label: "Refresh Folder", run: func() {
+		if s.session != nil && s.session.fs != nil {
+			actions = append(actions, fileTreeAction{label: "Upload Here", icon: "arrow-up", disabled: s.session.transferring, run: func() {
+				a.uploadRemoteTreeFile(s.session, entry.path)
+			}})
+		}
+		actions = append(actions, fileTreeAction{label: "Refresh Folder", icon: "rotate-ccw", run: func() {
 			s.reload()
 			c.Invalidate()
 		}})
 	} else {
-		actions = append(actions, fileTreeAction{label: "Preview", run: func() {
+		actions = append(actions, fileTreeAction{label: "Preview", icon: "search", run: func() {
 			a.openRemotePreview(s.pane, s, entry.path)
 		}})
+		if s.session != nil && s.session.fs != nil && !s.session.transferring {
+			actions = append(actions, fileTreeAction{label: "Download…", icon: "arrow-down", run: func() {
+				a.downloadRemoteTreeFile(s.session, entry.path)
+			}})
+		}
 	}
 	a.fileTreePopup(c, row, state, actions)
 }

@@ -70,7 +70,7 @@ func (a *App) gitChip(c *ui.Context, k *colors, p *Pane, repo *gitRepo) {
 	if chip.Hovered() || open {
 		chip.Background(k.hover)
 	}
-	if chip.Clicked() {
+	if chip.Disabled(a.gitOperationBusy()).Clicked() {
 		if open {
 			a.gitMenu.open = false
 			a.focusReq = p
@@ -83,7 +83,7 @@ func (a *App) gitChip(c *ui.Context, k *colors, p *Pane, repo *gitRepo) {
 		ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		ui.Icon(c, icon("chevron-down")).Size(11, 11).TextColor(k.textFaint).Shrink(0)
 	})
-	if !a.gitMenu.open || a.gitMenu.pane != p {
+	if a.gitOperationBusy() || !a.gitMenu.open || a.gitMenu.pane != p {
 		return
 	}
 	ui.PopoverBase(c, chip, &a.gitMenu.open, func(panel ui.Element) {
@@ -562,9 +562,8 @@ func (a *App) gitAuthDialog(c *ui.Context, k *colors) {
 			a.submitGitAuth()
 		}
 	})
-	if !auth.open {
-		auth.password = ""
-		a.focusReq = auth.pane
+	if !auth.open && !a.gitOperation.running {
+		a.closeGitAuth()
 	}
 }
 
@@ -574,6 +573,9 @@ func (a *App) closeGitPrompt() {
 }
 
 func (a *App) submitGitPrompt() {
+	if a.gitOperationBusy() {
+		return
+	}
 	prompt := &a.gitPrompt
 	value := strings.TrimSpace(prompt.value)
 	switch prompt.kind {

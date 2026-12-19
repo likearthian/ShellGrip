@@ -30,6 +30,54 @@ func requireGit(t *testing.T) {
 	}
 }
 
+func TestGitOperationFeedback(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &App{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.services = c.Services()
+		a.gitOperationFeedback(c, colorsOf(c))
+	}, 600, 400)
+	tt.Frame()
+	p := &Pane{}
+	a.runGitAction(p, dir, "add", "--", "notes.txt")
+	a.runGitAction(p, dir, "checkout", "missing")
+	tt.Frame()
+	if _, ok := tt.Find("Staging changes…"); !ok {
+		t.Fatalf("staging progress missing from %q", tt.Texts())
+	}
+	waitFor(t, tt, "staging completion", func() bool {
+		a.runPosted()
+		return !a.gitOperationBusy()
+	})
+	tt.Frame()
+	if _, ok := tt.Find("Changes staged"); !ok {
+		t.Fatalf("staging completion missing from %q, error %q", tt.Texts(), a.err)
+	}
+	if got := runGit(t, dir, "diff", "--cached", "--name-only"); got != "notes.txt" {
+		t.Fatalf("staged paths = %q", got)
+	}
+
+	a.runGitAction(p, dir, "push")
+	tt.Frame()
+	if _, ok := tt.Find("Pushing changes…"); !ok {
+		t.Fatalf("push progress missing from %q", tt.Texts())
+	}
+	waitFor(t, tt, "push failure", func() bool {
+		a.runPosted()
+		return !a.gitOperationBusy()
+	})
+	tt.Frame()
+	if _, ok := tt.Find("Push failed"); !ok || !strings.HasPrefix(a.err, "git push: ") {
+		t.Fatalf("push failure missing from %q, error %q", tt.Texts(), a.err)
+	}
+}
+
 func TestLoadGitRepo(t *testing.T) {
 	requireGit(t)
 	dir := t.TempDir()

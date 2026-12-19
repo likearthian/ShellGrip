@@ -575,21 +575,24 @@ func (a *App) runGitActions(p *Pane, dir string, commands ...[]string) {
 // are known. When git stops for credentials, it opens the dialog that asks
 // for them and runs the commands again.
 func (a *App) runGitCommands(p *Pane, dir string, creds *gitCredentials, commands ...[]string) {
-	if p == nil || dir == "" || len(commands) == 0 {
+	if p == nil || p.closed || dir == "" || len(commands) == 0 || a.gitOperationBusy() {
 		return
 	}
+	progress, success, failure := gitOperationLabels(commands[len(commands)-1])
+	a.gitOperation = gitOperationStatus{label: progress + "…", running: true}
 	services := a.services
 	pdir := p.directory()
-	// Show the optimistic change, as a cleared commit box, while git runs.
 	services.Invalidate()
 	go func() {
 		var failed []string
+		var remaining [][]string
 		var out []byte
 		var err error
-		for _, args := range commands {
+		for i, args := range commands {
 			out, err = gitRunWithAuth(p, dir, creds, args...)
 			if err != nil {
 				failed = args
+				remaining = commands[i:]
 				break
 			}
 		}
@@ -598,23 +601,27 @@ func (a *App) runGitCommands(p *Pane, dir string, creds *gitCredentials, command
 		if pdir != "" && pdir != dir {
 			a.invalidateGit(pdir)
 		}
-		if err != nil {
+		a.post(func() {
+			if err == nil {
+				a.finishGitOperation(success, false)
+				return
+			}
 			message := strings.TrimSpace(string(out))
 			if message == "" {
 				message = err.Error()
 			}
-			switch {
-			case gitNeedsCredentials(out) && creds == nil:
-				username := gitAuthUsername(out)
-				a.post(func() { a.openGitAuth(p, dir, commands, username, message) })
-			case gitNeedsCredentials(out):
-				username := creds.Username
-				a.post(func() { a.openGitAuthRetry(p, dir, commands, username) })
-			default:
-				failure := "git " + strings.Join(failed, " ") + ": " + message
-				a.post(func() { a.err = failure })
+			if gitNeedsCredentials(out) && !p.closed {
+				a.gitOperation.running = false
+				if creds == nil {
+					a.openGitAuth(p, dir, remaining, gitAuthUsername(out), message)
+				} else {
+					a.openGitAuthRetry(p, dir, remaining, creds.Username)
+				}
+				return
 			}
-		}
+			a.finishGitOperation(failure, true)
+			a.err = "git " + failed[0] + ": " + message
+		})
 		services.Invalidate()
 	}()
 }
@@ -658,6 +665,7 @@ func (a *App) closeGitAuth() {
 	a.gitAuth.open = false
 	a.gitAuth.password = ""
 	a.focusReq = a.gitAuth.pane
+	a.finishGitOperation("Git operation canceled", false)
 }
 
 func (a *App) submitGitAuth() {

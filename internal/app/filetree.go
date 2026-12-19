@@ -271,6 +271,11 @@ func (a *App) fileTreePanel(c *ui.Context, k *colors, p *Pane, width float32) {
 		Radius(cardR).Background(k.panel).Clip().Children(func() {
 		ui.Row(c).Height(36).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Files").FontSize(13).FontWeight(500).TextColor(k.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if conn, ok := terminalSSHConnection(p); ok {
+				if iconButton(c, k, "arrow-down", "Download from SSH Host", 24, 14).Tooltip("Download from " + conn.dest()).Clicked() {
+					a.openTerminalSSHTransfer(p, conn, "", s.root)
+				}
+			}
 			if iconButton(c, k, "git-branch", "Show Source Control", 24, 14).Tooltip("Source Control").Clicked() {
 				prefs.FileTreeView = "scm"
 				saveSettings()

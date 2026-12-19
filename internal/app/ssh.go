@@ -292,11 +292,10 @@ func (a *App) importSSHConfig() (int, error) {
 
 // importSSHConfigDir imports the config of a .ssh directory.
 func (a *App) importSSHConfigDir(dir string) (int, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "config"))
+	hosts, err := readSSHConfig(dir)
 	if err != nil {
 		return 0, err
 	}
-	hosts := parseSSHConfig(data, dir, map[string]bool{})
 	known := map[string]bool{}
 	for _, c := range a.sshConns {
 		if c.Alias != "" {
@@ -317,6 +316,15 @@ func (a *App) importSSHConfigDir(dir string) (int, error) {
 		a.saveSSH()
 	}
 	return added, nil
+}
+
+func readSSHConfig(dir string) ([]sshConfigHost, error) {
+	path := filepath.Join(dir, "config")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseSSHConfig(data, dir, map[string]bool{path: true}), nil
 }
 
 // sshConfigHost is one Host block of an ssh config, as the importer reads
@@ -355,6 +363,10 @@ func parseSSHConfig(data []byte, base string, seen map[string]bool) []sshConfigH
 		case "host":
 			flush()
 			for _, pattern := range strings.Fields(value) {
+				if strings.HasPrefix(pattern, "#") {
+					break
+				}
+				pattern = unquote(pattern)
 				if pattern == "" || strings.ContainsAny(pattern, "*?!") {
 					continue
 				}

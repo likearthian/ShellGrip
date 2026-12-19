@@ -13,18 +13,23 @@ import (
 // sshDraft is the form that adds or edits a connection, with its fields
 // as text while the user types.
 type sshDraft struct {
-	ID       string
-	Alias    string
-	Name     string
-	Host     string
-	Port     string
-	User     string
-	Key      string
-	Jump     string
-	StartDir string
-	Options  string
-	NoFollow bool
-	err      string
+	ID               string
+	Alias            string
+	Name             string
+	Host             string
+	Port             string
+	User             string
+	Key              string
+	jumpRaw          string
+	hops             []*sshJumpDraft
+	checkHops        bool
+	jumpAliases      []sshConfigHost
+	jumpConfigLoaded bool
+	StartDir         string
+	Options          string
+	NoFollow         bool
+	advancedOpen     bool
+	err              string
 }
 
 func newSSHDraft(c sshConnection) *sshDraft {
@@ -32,11 +37,14 @@ func newSSHDraft(c sshConnection) *sshDraft {
 	if port == 0 {
 		port = 22
 	}
-	return &sshDraft{
+	d := &sshDraft{
 		ID: c.ID, Alias: c.Alias, Name: c.Name, Host: c.Host, Port: strconv.Itoa(port),
-		User: c.User, Key: c.Key, Jump: c.Jump, StartDir: c.StartDir,
+		User: c.User, Key: c.Key, StartDir: c.StartDir,
 		Options: strings.Join(c.Options, ", "), NoFollow: c.NoFollow,
+		advancedOpen: c.Alias == "" && c.Jump != "",
 	}
+	d.hops, d.jumpRaw = editSSHJump(c.Jump)
+	return d
 }
 
 // connection reads the form, and reports what must change before it can
@@ -56,11 +64,15 @@ func (d *sshDraft) connection() (sshConnection, error) {
 			options = append(options, o)
 		}
 	}
+	jump, err := d.jumpValue()
+	if err != nil && strings.TrimSpace(d.Alias) == "" {
+		return sshConnection{}, err
+	}
 	c := sshConnection{
 		ID: strings.TrimSpace(d.ID), Name: strings.TrimSpace(d.Name),
 		Alias: strings.TrimSpace(d.Alias), Host: strings.TrimSpace(d.Host), Port: port,
 		User: strings.TrimSpace(d.User), Key: strings.TrimSpace(d.Key),
-		Jump: strings.TrimSpace(d.Jump), StartDir: strings.TrimSpace(d.StartDir),
+		Jump: jump, StartDir: strings.TrimSpace(d.StartDir),
 		Options: options, NoFollow: d.NoFollow,
 	}
 	if c.ID == "" {
@@ -134,7 +146,11 @@ func (a *App) sshConnectionRow(c *ui.Context, k *colors, conn sshConnection) {
 		ui.Icon(c, icon("globe")).Size(17, 17).Shrink(0).TextColor(k.iconMuted)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			ui.Text(c, conn.label()).FontSize(13).TextColor(k.text).SingleLine().Ellipsis("…")
-			if detail := conn.detail(); detail != "" && detail != conn.label() {
+			detail := conn.detail()
+			if conn.Alias == "" && conn.Jump != "" && !strings.EqualFold(conn.Jump, "none") {
+				detail = conn.dest() + " via " + conn.Jump
+			}
+			if detail != "" && detail != conn.label() {
 				ui.Text(c, detail).FontSize(11.5).TextColor(k.textFaint).SingleLine().Ellipsis("…")
 			}
 		})
@@ -176,8 +192,23 @@ func (a *App) sshForm(c *ui.Context, k *colors) {
 				a.browseSSHKey()
 			}
 		})
-		field("ProxyJump", &d.Jump, "optional: user@bastion")
 		field("Start folder", &d.StartDir, "optional: /var/www")
+		alias := strings.TrimSpace(d.Alias)
+		if alias != "" {
+			ui.Text(c, "Jump host (ProxyJump) · Managed by SSH config ("+alias+")").
+				FontSize(11.5).TextColor(k.textMuted)
+		} else {
+			advancedLabel := "Show advanced SSH settings"
+			if d.advancedOpen {
+				advancedLabel = "Hide advanced SSH settings"
+			}
+			if ui.Button(c.Key("ssh-advanced"), advancedLabel).Clicked() {
+				d.advancedOpen = !d.advancedOpen
+			}
+			if d.advancedOpen {
+				d.jumpSettings(c, k, a.sshConns)
+			}
+		}
 		field("Extra options", &d.Options, "comma separated, e.g. Compression=yes")
 		follow := !d.NoFollow
 		if ui.Checkbox(c, &follow, "Follow the shell's folder").Changed() {
@@ -186,8 +217,10 @@ func (a *App) sshForm(c *ui.Context, k *colors) {
 		ui.Text(c, "Installs a prompt hook for bash, zsh and fish, so the Files tree follows cd. "+
 			"Turn it off for hosts without a POSIX shell (Windows).").
 			FontSize(11).TextColor(k.textFaint)
-		ui.Text(c, "An alias wins over the fields above: ssh resolves the host, user, port and keys of its own config.").
-			FontSize(11).TextColor(k.textFaint)
+		if alias != "" {
+			ui.Text(c, "OpenSSH resolves the host, user, port and keys from ~/.ssh/config for this alias.").
+				FontSize(11).TextColor(k.textFaint)
+		}
 		if d.err != "" {
 			ui.Text(c, d.err).FontSize(11.5).TextColor(ui.Hex("#ef4444"))
 		}
@@ -220,6 +253,10 @@ func (a *App) saveSSHDraft(connect bool) {
 	conn, err := d.connection()
 	if err != nil {
 		d.err = err.Error()
+		if _, jumpErr := d.jumpValue(); jumpErr != nil && strings.TrimSpace(d.Alias) == "" {
+			d.advancedOpen = true
+			d.checkHops = true
+		}
 		return
 	}
 	a.upsertSSH(conn)

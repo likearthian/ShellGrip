@@ -31,6 +31,8 @@ type sftpSession struct {
 	rememberPassword bool
 	closed           bool
 	treeReading      bool
+	transferring     bool
+	transferStatus   string
 }
 
 // sftpFor returns the pane's session, making one when it has none yet.
@@ -59,6 +61,7 @@ func (a *App) closeSFTPForPane(p *Pane) {
 // closeSFTPSessions ends every connection, as the app quits or its window
 // goes away.
 func (a *App) closeSFTPSessions() {
+	a.closeTerminalSSHTransfer()
 	for id, s := range a.sftpSessions {
 		delete(a.sftpSessions, id)
 		s.close()
@@ -214,6 +217,9 @@ func sftpConnLost(err error) bool {
 // closeSFTPPane ends the SFTP connection of a pane that ends, and the
 // remote tree that followed it.
 func (a *App) closeSFTPPane(p *Pane) {
+	if transfer := a.terminalTransfer; transfer != nil && transfer.pane == p {
+		a.closeTerminalSSHTransfer()
+	}
 	a.closeSFTPForPane(p)
 	if a.remoteTree != nil && a.remoteTree.pane == p {
 		a.remoteTree = nil

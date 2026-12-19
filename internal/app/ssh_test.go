@@ -8,6 +8,134 @@ import (
 	"testing"
 )
 
+func TestSSHJumpSettings(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1000, 1000)
+	a.sshConns = nil
+	a.openSSHSettings(true)
+	a.sshDraft.Host = "db.example.com"
+	tt.Frame()
+	if _, ok := tt.Find("Add jump host"); ok {
+		t.Fatal("jump host is visible with advanced settings closed")
+	}
+	if err := tt.Click("Show advanced SSH settings"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Add jump host"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Remove"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.sshDraft.hops) != 0 {
+		t.Fatal("the jump host stayed in the list")
+	}
+	if err := tt.Click("Add jump host"); err != nil {
+		t.Fatal(err)
+	}
+	a.sshDraft.hops[0].host = "bastion"
+	tt.Frame()
+	if err := tt.Click("Add jump host"); err != nil {
+		t.Fatal(err)
+	}
+	a.sshDraft.hops[1].host = "edge.example.com"
+	a.sshDraft.hops[1].user = "ops"
+	a.sshDraft.hops[1].port = "70000"
+	a.saveSSHDraft(false)
+	tt.Frame()
+	if _, ok := tt.Find("Enter a port from 1 to 65535."); !ok {
+		t.Fatalf("inline port error is missing; texts %q", tt.Texts())
+	}
+	a.sshDraft.hops[1].port = "2222"
+	a.sshDraft.Alias = "prod-db"
+	tt.Frame()
+	if _, ok := tt.Find("Jump host (ProxyJump) · Managed by SSH config (prod-db)"); !ok {
+		t.Fatalf("managed jump host state is missing; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Add jump host"); ok {
+		t.Fatal("jump host field is editable for a config alias")
+	}
+	a.sshDraft.Alias = ""
+	a.saveSSHDraft(false)
+	tt.Frame()
+	if _, ok := tt.Find("db.example.com via bastion,ops@edge.example.com:2222"); !ok {
+		t.Fatalf("saved route is missing; texts %q", tt.Texts())
+	}
+}
+
+func TestSSHJumpPicker(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"config":     "Include jump-hosts\nHost *.example.com\n",
+		"jump-hosts": "Host staging-edge # staging bastion\n  HostName edge.example.com\n  User config-user\n  Port 2200\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, tt := newTestApp(t)
+	tt.SetSize(1000, 1100)
+	a.sshConns = []sshConnection{
+		{ID: "target", Name: "Database", Host: "db.example.com"},
+		{ID: "edge", Name: "Office", Host: "office.example.com", User: "ops", Port: 2222},
+		{ID: "alias", Name: "Staging", Alias: "staging-edge", Host: "edge.example.com", User: "old-user", Port: 2300},
+	}
+	a.openSSHSettings(false)
+	a.sshDraft = newSSHDraft(a.sshConns[0])
+	a.sshDraft.advancedOpen = true
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	tt.Frame()
+	click("Choose a saved connection or SSH alias")
+	for _, label := range []string{"Saved · Database (db.example.com)", "SSH config · *.example.com", "SSH config · #"} {
+		if _, ok := tt.Find(label); ok {
+			t.Errorf("unexpected jump option %q", label)
+		}
+	}
+	click("Saved · Office (ops@office.example.com:2222)")
+	click("Choose a saved connection or SSH alias")
+	click("SSH config · staging-edge")
+	c, err := a.sshDraft.connection()
+	if err != nil || c.Jump != "ops@office.example.com:2222,staging-edge" {
+		t.Fatalf("picked route = %q, error %v", c.Jump, err)
+	}
+	if len(a.sshConns) != 3 {
+		t.Fatal("listing SSH config aliases changed saved connections")
+	}
+}
+
+func TestSSHJumpDraftRoundTrip(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		hops  int
+	}{
+		{"", 0},
+		{"bastion,ops@edge.example.com:2222,ops@[2001:db8::1]:2200", 3},
+		{"none", 0},
+		{"ssh://ops@edge.example.com:2222", 0},
+	} {
+		d := newSSHDraft(sshConnection{Host: "db.example.com", Jump: tt.value})
+		c, err := d.connection()
+		if err != nil || c.Jump != tt.value || len(d.hops) != tt.hops {
+			t.Errorf("jump %q became %q with %d editable hops and error %v", tt.value, c.Jump, len(d.hops), err)
+		}
+	}
+}
+
 func TestSSHConnectionArgs(t *testing.T) {
 	base := append([]string{"ssh"}, sshOptions()...)
 	cases := []struct {

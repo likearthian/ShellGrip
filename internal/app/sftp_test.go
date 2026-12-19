@@ -154,6 +154,24 @@ func TestRemoteTreePanel(t *testing.T) {
 			t.Errorf("%q is not in the remote tree; texts %q", text, tt.Texts())
 		}
 	}
+	for _, row := range []struct {
+		label  string
+		upload bool
+	}{
+		{"Remote Tree Directory", true},
+		{"Toggle folder srv", true},
+		{"Preview file notes.txt", false},
+	} {
+		if err := tt.RightClick(row.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if _, found := tt.Find("Upload Here"); found != row.upload {
+			t.Errorf("Upload Here for %q: found %t, want %t", row.label, found, row.upload)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+	}
 	if err := tt.Click("Toggle folder srv"); err != nil {
 		t.Fatal(err)
 	}

@@ -60,13 +60,17 @@ ShellGrip is a multi-tab, split-pane terminal emulator forked from [GoRex](https
 - **Side-by-side diff viewer:** Clicking any staged, unstaged, or untracked file opens a native read-only diff with resizable split, word-level highlighting, line numbers, search (`⌘F` / `Ctrl+Shift+F`), go-to-line (`⌃G` / `Ctrl+Shift+G`), and change navigation (`F7` / `Shift+F7`). Binary and metadata-only changes display unified patches.
 - **Commit graph:** Lists recent commits with hashes, subjects, and branch/tag decorations.
 - **Git branch menu:** Click the branch chip in any pane header to search and switch local/remote branches and tags, pull (**Update Project**), commit, push, create branches, or checkout revisions.
+- **Git operation feedback:** A status bar below the tabs shows the current action, when it needs credentials, and how it ended. Git action buttons pause while an operation is in progress. Error details appear in the error banner.
 - **Non-blocking backend execution:** All Git operations run in ShellGrip's backend (and via `wsl.exe` for WSL panes), so they work even while another program owns the terminal. Credential prompts use a native hidden-password dialog via a temporary askpass helper.
 
 ### SSH & SFTP
 
 - **Saved connections:** Manage hosts in **Settings ▸ SSH** or import `~/.ssh/config` in one click. Connections are stored in `ssh.json` inside ShellGrip's data directory; your `~/.ssh/config` is never modified.
 - **Full tab experience:** SSH tabs support splitting, layout persistence, keep-alive, and native password dialogs.
+- **Jump hosts:** For a manual connection, open **Show advanced SSH settings**. Use **Add jump host** to enter a host manually or choose a saved connection or alias from the dropdown. Saved manual connections fill in the host, username, and any custom port. For aliases, OpenSSH resolves the connection settings from `~/.ssh/config`. Add hops in connection order, starting with the first server to contact. The saved connection shows the configured route, which the terminal and Files panel both use. Destinations opened by SSH config alias show **Managed by SSH config**.
+- **SSH from a local terminal:** While a supported interactive OpenSSH command is running, right-click a local file to upload it, or use **Download from SSH Host** in the Files toolbar. The remote picker starts at the SSH account’s home and lets you browse for a file or upload folder.
 - **Remote file tree & previews:** Uses SFTP over system `ssh` (respecting your keys, agent, `ProxyJump`, and config; multiplexing on macOS/Linux). An optional prompt hook for `bash`, `zsh`, and `fish` lets the file tree follow `cd` automatically (configurable per host).
+- **File transfers:** Right-click any remote folder, including the root, and choose **Upload Here** to pick a local file. Right-click a remote file and choose **Download…** to select where to save it locally. Uploads keep both files when the remote name is already in use.
 
 ### Terminal, Themes & Settings
 

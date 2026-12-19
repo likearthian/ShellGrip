@@ -65,9 +65,12 @@ func (a *App) fileTreePopup(c *ui.Context, anchor ui.Element, state *fileTreeMen
 				button.Background(k.hover)
 			}
 			button.Children(func() {
-				if action.icon != "" {
+				switch {
+				case action.icon == "brand:vscode":
 					ui.Image(c, icon(action.icon)).Size(16, 16).Label("VS Code icon")
-				} else {
+				case action.icon != "":
+					ui.Icon(c, icon(action.icon)).Size(16, 16).TextColor(k.iconMuted)
+				default:
 					ui.Box(c).Size(16, 16)
 				}
 				ui.Text(c, action.label).FontSize(12.5).TextColor(k.text).SingleLine()

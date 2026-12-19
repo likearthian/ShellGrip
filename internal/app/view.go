@@ -59,6 +59,7 @@ func (a *App) view(c *ui.Context) {
 			}
 		})
 	})
+	a.gitOperationFeedback(c, k)
 	if a.err != "" {
 		a.errorBanner(c, k)
 	}
@@ -70,6 +71,7 @@ func (a *App) view(c *ui.Context) {
 	a.aboutDialog(c, k)
 	a.gitPromptDialog(c, k)
 	a.gitAuthDialog(c, k)
+	a.terminalSSHTransferDialog(c, k)
 	if a.saveDue {
 		if wait := time.Second - time.Since(a.lastSave); wait <= 0 {
 			a.save()

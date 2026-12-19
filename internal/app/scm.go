@@ -196,7 +196,7 @@ func (a *App) scmCommitBox(c *ui.Context, k *colors, p *Pane, repo *gitRepo) {
 	if branch == "" {
 		branch = "HEAD"
 	}
-	ready := len(repo.Staged) > 0 && strings.TrimSpace(a.scmMessage) != ""
+	ready := !a.gitOperationBusy() && len(repo.Staged) > 0 && strings.TrimSpace(a.scmMessage) != ""
 	in := ui.TextAreaBase(c, &a.scmMessage).Label("Commit message").FontSize(12.5).Height(62).
 		Padding(7).Radius(6).Background(k.hover).Border(1, k.panelBorder).
 		Placeholder("Message (Ctrl+Enter to commit on \"" + branch + "\")")
@@ -211,14 +211,14 @@ func (a *App) scmCommitBox(c *ui.Context, k *colors, p *Pane, repo *gitRepo) {
 			a.commitSourceControl(p, repo)
 		}
 	})
-	if commit {
+	if commit && ready {
 		a.commitSourceControl(p, repo)
 	}
 }
 
 func (a *App) commitSourceControl(p *Pane, repo *gitRepo) {
 	message := strings.TrimSpace(a.scmMessage)
-	if message == "" || len(repo.Staged) == 0 {
+	if a.gitOperationBusy() || message == "" || len(repo.Staged) == 0 {
 		return
 	}
 	file, err := writeCommitMessage(p, message)
@@ -252,7 +252,7 @@ func (a *App) scmChanges(c *ui.Context, k *colors, p *Pane, repo *gitRepo, title
 			if staged {
 				glyph, label = "minus", "Unstage All Changes"
 			}
-			if iconButton(c, k, glyph, label, 20, 12).Tooltip(label).Clicked() {
+			if iconButton(c, k, glyph, label, 20, 12).Tooltip(label).Disabled(a.gitOperationBusy()).Clicked() {
 				acted = true
 				a.stageSourceControl(p, repo, "", staged)
 			}
@@ -305,7 +305,7 @@ func (a *App) scmFolder(c *ui.Context, k *colors, p *Pane, repo *gitRepo, sectio
 			if staged {
 				mark, label = "minus", "Unstage "+node.dir
 			}
-			if iconButton(c, k, mark, label, 18, 11).Tooltip(label).Clicked() {
+			if iconButton(c, k, mark, label, 18, 11).Tooltip(label).Disabled(a.gitOperationBusy()).Clicked() {
 				acted = true
 				a.stageSourceControlDir(p, repo, node.dir, staged)
 			}
@@ -346,7 +346,7 @@ func (a *App) scmFile(c *ui.Context, k *colors, p *Pane, repo *gitRepo, file git
 			if staged {
 				mark, label = "minus", "Unstage "+file.Path
 			}
-			if iconButton(c, k, mark, label, 18, 11).Tooltip(label).Clicked() {
+			if iconButton(c, k, mark, label, 18, 11).Tooltip(label).Disabled(a.gitOperationBusy()).Clicked() {
 				acted = true
 				a.stageSourceControl(p, repo, file.Path, staged)
 			}

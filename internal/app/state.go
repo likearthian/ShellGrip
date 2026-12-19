@@ -77,9 +77,10 @@ type Pane struct {
 	stopOnce  sync.Once
 	// restored tells that the session was made anew for a pane of a
 	// saved layout whose session was gone.
-	restored bool
-	startDir string
-	profile  terminalProfile
+	restored       bool
+	startDir       string
+	sshReportedDir string
+	profile        terminalProfile
 }
 
 // App is the state of ShellGrip's window.
@@ -95,9 +96,11 @@ type App struct {
 	vsCodeWSLHelpOpen bool
 	fileTree          *fileTreeState
 	fileTreeDragging  bool
-	win               *mygo.Window
-	host              session.Host
-	err               string
+	terminalTransfer  *terminalSSHTransfer
+
+	win  *mygo.Window
+	host session.Host
+	err  string
 
 	tabs   []*Tab
 	active int
@@ -184,11 +187,12 @@ type App struct {
 
 	// gitByDir caches what each directory's repository is, and the branch
 	// menu and its prompts belong to the panes' headers.
-	gitMu     sync.Mutex
-	gitByDir  map[string]*gitCacheEntry
-	gitMenu   gitMenuState
-	gitPrompt gitPromptState
-	gitAuth   gitAuthState
+	gitMu        sync.Mutex
+	gitByDir     map[string]*gitCacheEntry
+	gitMenu      gitMenuState
+	gitPrompt    gitPromptState
+	gitAuth      gitAuthState
+	gitOperation gitOperationStatus
 
 	// The Source Control pane's draft message, folded groups and history.
 	scmDir           string
@@ -1106,6 +1110,10 @@ func (a *App) restore() bool {
 func (a *App) apply(p *Pane, in session.Info) {
 	was := p.info
 	p.info = in
+	// An OSC 7 report from ssh can outlive the client in the terminal.
+	if localSSHProcess(p, was) && !localSSHProcess(p, in) && p.term != nil {
+		p.sshReportedDir = p.term.Dir()
+	}
 	// A program that ran a while and finished out of sight asks for
 	// attention.
 	if !was.Idle && was.Program != "" && in.Idle && was.Program != in.Program {

@@ -371,16 +371,32 @@ func TestSCMCommands(t *testing.T) {
 }
 
 func TestSourceControlPanel(t *testing.T) {
+	requireGit(t)
 	previous := prefs
 	t.Cleanup(func() { prefs = previous })
 	prefs.FileTree, prefs.FileTreeView, prefs.FileTreeWidth = true, "scm", 320
 
-	a, tt := newTestApp(t)
+	dirFixture := t.TempDir()
+	runGit(t, dirFixture, "init", "-b", "main")
+	runGit(t, dirFixture, "config", "user.email", "shellgrip@example.invalid")
+	runGit(t, dirFixture, "config", "user.name", "ShellGrip Test")
+	runGit(t, dirFixture, "commit", "--allow-empty", "-m", "first")
+	if err := os.MkdirAll(filepath.Join(dirFixture, "assets", "icons"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"assets/icons/new.svg", "main.go", "freelance.txt"} {
+		if err := os.WriteFile(filepath.Join(dirFixture, name), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dirFixture, "add", "assets/icons/new.svg", "main.go")
+	a, tt := newTestAppInDir(t, dirFixture)
 	p := a.tab().Focus
 	dir := p.directory()
 	repo := &gitRepo{
 		Dir:    dir,
 		Branch: "main",
+		Head:   "abc1234",
 		Staged: []gitFile{
 			{Path: "assets/icons/new.svg", X: 'A', Y: '.'},
 			{Path: "main.go", X: 'M', Y: '.'},
@@ -442,6 +458,9 @@ func TestSourceControlPanel(t *testing.T) {
 		t.Fatal("Unstage on the folder folded its tree")
 	}
 
+	waitFor(t, tt, "unstage completion", func() bool {
+		return !a.gitOperationBusy() && !a.gitLoading(dir)
+	})
 	if err := tt.Click("Stage All Changes"); err != nil {
 		t.Fatal(err)
 	}
@@ -449,6 +468,9 @@ func TestSourceControlPanel(t *testing.T) {
 	if !a.scmGroupExpanded("section:Changes", true) {
 		t.Fatal("Stage All Changes folded its section")
 	}
+	waitFor(t, tt, "stage completion", func() bool {
+		return !a.gitOperationBusy() && !a.gitLoading(dir)
+	})
 
 	if err := tt.Click("Show Files"); err != nil {
 		t.Fatal(err)
