@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,17 +16,21 @@ func terminalSSHConnection(p *Pane) (sshConnection, bool) {
 		return sshConnection{}, false
 	}
 	conn, ok := parseTerminalSSH(p.info.Args[1:])
-	if ok && conn.Key != "" && !strings.HasPrefix(conn.Key, "~") && !filepath.IsAbs(conn.Key) {
-		if !filepath.IsAbs(p.info.Dir) {
+	isAbs, join := filepath.IsAbs, filepath.Join
+	if p.profile.WSL {
+		isAbs, join = path.IsAbs, path.Join
+	}
+	if ok && conn.Key != "" && !strings.HasPrefix(conn.Key, "~") && !isAbs(conn.Key) {
+		if !isAbs(p.info.Dir) {
 			return sshConnection{}, false
 		}
-		conn.Key = filepath.Join(p.info.Dir, conn.Key)
+		conn.Key = join(p.info.Dir, conn.Key)
 	}
 	return conn, ok
 }
 
 func localSSHProcess(p *Pane, info session.Info) bool {
-	return p.profile.SSH == nil && !p.profile.WSL && !info.Idle && !info.Exited && strings.EqualFold(info.Program, "ssh")
+	return p.profile.SSH == nil && !info.Idle && !info.Exited && strings.EqualFold(info.Program, "ssh")
 }
 
 func parseTerminalSSH(args []string) (sshConnection, bool) {

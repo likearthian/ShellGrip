@@ -207,9 +207,8 @@ func (a *App) remoteTreePanel(c *ui.Context, k *colors, p *Pane, width float32) 
 		if s.session == nil || s.session.fs == nil {
 			a.remoteTreeStatus(c, k, s)
 		}
-		if s.session != nil && s.session.transferStatus != "" {
-			ui.Text(c, s.session.transferStatus).FontSize(11.5).TextColor(k.textMuted).
-				Padding(0, 10, 4, 10).SingleLine().Ellipsis("…").Tooltip(s.session.transferStatus)
+		if s.session != nil {
+			defer a.transferProgressFooter(c, k, s.session.transfer)
 		}
 		root := s.root
 		selected := s.selected

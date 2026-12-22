@@ -72,6 +72,7 @@ func (a *App) view(c *ui.Context) {
 	a.gitPromptDialog(c, k)
 	a.gitAuthDialog(c, k)
 	a.terminalSSHTransferDialog(c, k)
+	a.transferProgressDialog(c, k)
 	if a.saveDue {
 		if wait := time.Second - time.Since(a.lastSave); wait <= 0 {
 			a.save()

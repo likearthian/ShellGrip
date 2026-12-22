@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"shellgrip/internal/session"
 )
 
 func TestParseTerminalSSH(t *testing.T) {
@@ -32,5 +34,24 @@ func TestParseTerminalSSH(t *testing.T) {
 				t.Fatalf("destination = %q, arguments = %q", conn.dest(), conn.arguments())
 			}
 		})
+	}
+}
+
+func TestTerminalSSHConnectionWSL(t *testing.T) {
+	p := &Pane{
+		profile: terminalProfile{WSL: true},
+		info: session.Info{
+			Program: "ssh",
+			Args:    []string{"ssh", "-i", "keys/work", "deploy"},
+			Dir:     "/home/alice",
+		},
+	}
+	conn, ok := terminalSSHConnection(p)
+	if !ok || conn.dest() != "deploy" || conn.Key != "/home/alice/keys/work" {
+		t.Fatalf("recognized = %t, destination = %q, key = %q", ok, conn.dest(), conn.Key)
+	}
+	p.info.Idle = true
+	if _, ok := terminalSSHConnection(p); ok {
+		t.Fatal("recognized an idle pane as an SSH session")
 	}
 }

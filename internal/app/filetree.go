@@ -322,6 +322,9 @@ func (a *App) fileTreePanel(c *ui.Context, k *colors, p *Pane, width float32) {
 				a.fileTreeEntryRow(c, k, s, selectedPath, s.rows[i-1])
 			}
 		}).Grow(1).MinHeight(0).Padding(4, 6).Label("File Tree")
+		if p != nil {
+			a.transferProgressFooter(c, k, p.sshFileTransfer)
+		}
 	})
 }
 

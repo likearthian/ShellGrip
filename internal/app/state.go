@@ -51,12 +51,13 @@ type Node struct {
 
 // Pane is a terminal running a session: a shell in a pseudo-terminal.
 type Pane struct {
-	ID   int
-	SID  string
-	Tab  *Tab
-	Node *Node
-	term *terminal.Terminal
-	sess *session.Session
+	sshFileTransfer *fileTransferProgress
+	ID              int
+	SID             string
+	Tab             *Tab
+	Node            *Node
+	term            *terminal.Terminal
+	sess            *session.Session
 
 	// info is what the session last said of itself.
 	info session.Info
@@ -85,18 +86,20 @@ type Pane struct {
 
 // App is the state of ShellGrip's window.
 type App struct {
-	sshRelays         map[string]*sshRelayInstall
-	sshWatch          *sshRemoteWatch
-	fileWatches       map[string]*localFileWatch
-	directoryWatchKey string
-	directoryWatchAt  time.Time
-	vsCodePath        string
-	vsCodeCheckedAt   time.Time
-	vsCodeWSLMessage  string
-	vsCodeWSLHelpOpen bool
-	fileTree          *fileTreeState
-	fileTreeDragging  bool
-	terminalTransfer  *terminalSSHTransfer
+	sshRelays          map[string]*sshRelayInstall
+	sshWatch           *sshRemoteWatch
+	fileWatches        map[string]*localFileWatch
+	directoryWatchKey  string
+	directoryWatchAt   time.Time
+	vsCodePath         string
+	vsCodeCheckedAt    time.Time
+	vsCodeWSLMessage   string
+	vsCodeWSLHelpOpen  bool
+	fileTree           *fileTreeState
+	fileTreeDragging   bool
+	terminalTransfer   *terminalSSHTransfer
+	fileTransferDialog *fileTransferProgress
+	fileTransferOpen   bool
 
 	win  *mygo.Window
 	host session.Host
@@ -407,6 +410,10 @@ func (a *App) watch(p *Pane, stop <-chan struct{}) {
 	}
 	var prev session.Info
 	var havePrev bool
+	profile, sid := p.profile, p.SID
+	var nextWSLProbe time.Time
+	var wslDir string
+	var wslArgs []string
 	timer := time.NewTimer(500 * time.Millisecond)
 	defer timer.Stop()
 	for {
@@ -423,6 +430,15 @@ func (a *App) watch(p *Pane, stop <-chan struct{}) {
 			}
 		}
 		in := sess.Info()
+		if profile.WSL && !in.Exited {
+			if time.Now().After(nextWSLProbe) {
+				wslDir, wslArgs = wslForegroundSSH(profile, sid)
+				nextWSLProbe = time.Now().Add(2 * time.Second)
+			}
+			if len(wslArgs) != 0 {
+				in.Program, in.Args, in.Dir, in.Idle = "ssh", wslArgs, wslDir, false
+			}
+		}
 		if !havePrev || !infoEqual(prev, in) {
 			prev, havePrev = in, true
 			a.onUI(func() {
@@ -1110,6 +1126,9 @@ func (a *App) restore() bool {
 func (a *App) apply(p *Pane, in session.Info) {
 	was := p.info
 	p.info = in
+	if p.profile.WSL && localSSHProcess(p, in) && strings.HasPrefix(in.Dir, "/") {
+		p.startDir = in.Dir
+	}
 	// An OSC 7 report from ssh can outlive the client in the terminal.
 	if localSSHProcess(p, was) && !localSSHProcess(p, in) && p.term != nil {
 		p.sshReportedDir = p.term.Dir()

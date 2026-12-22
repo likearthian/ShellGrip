@@ -51,6 +51,10 @@ func dialSFTP(c sshConnection, password string) (remoteFS, func(), error) {
 }
 
 func dialSFTPContext(ctx context.Context, c sshConnection, password string) (remoteFS, func(), error) {
+	return dialSFTPWithLauncher(ctx, c, password, nil)
+}
+
+func dialSFTPWithLauncher(ctx context.Context, c sshConnection, password string, launcher []string) (remoteFS, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -61,12 +65,17 @@ func dialSFTPContext(ctx context.Context, c sshConnection, password string) (rem
 	}
 	args := c.sftpArgvExtra(extra)[1:]
 	cmd := exec.Command("ssh", args...)
+	if len(launcher) > 0 {
+		wslArgs := append([]string(nil), launcher[1:]...)
+		wslArgs = append(wslArgs, "--exec", "ssh", "-o", "BatchMode=yes")
+		cmd = exec.Command(launcher[0], append(wslArgs, args...)...)
+	}
 	// A GUI app would otherwise open a console window for ssh, whose
 	// closing ends the connection the tree lives on.
 	configureEditorCommand(cmd)
 	cmd.Env = environmentWithoutSession()
 	cleanup := func() {}
-	if password != "" {
+	if password != "" && len(launcher) == 0 {
 		env, remove, err := nativeAskpass(gitCredentials{Username: c.User, Password: password})
 		if err != nil {
 			return nil, nil, err

@@ -32,7 +32,7 @@ type sftpSession struct {
 	closed           bool
 	treeReading      bool
 	transferring     bool
-	transferStatus   string
+	transfer         *fileTransferProgress
 }
 
 // sftpFor returns the pane's session, making one when it has none yet.

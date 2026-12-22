@@ -29,7 +29,7 @@ type terminalSSHTransfer struct {
 	passwordNeeded  bool
 	password        string
 	message         string
-	result          string
+	copying         bool
 }
 
 func (a *App) openTerminalSSHTransfer(p *Pane, conn sshConnection, local, localDir string) {
@@ -56,14 +56,18 @@ func (a *App) closeTerminalSSHTransfer() {
 
 func (a *App) connectTerminalTransfer(t *terminalSSHTransfer) {
 	password := t.password
+	var launcher []string
+	if t.pane.profile.WSL {
+		launcher = t.pane.profile.Command
+	}
 	t.busy, t.passwordNeeded, t.message, t.password = true, false, "", ""
 	go func() {
-		if password == "" {
+		if password == "" && len(launcher) == 0 {
 			password = loadSSHPassword(t.conn)
 		}
 		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
 		defer cancel()
-		fs, closeFS, err := dialSFTPContext(ctx, t.conn, password)
+		fs, closeFS, err := dialSFTPWithLauncher(ctx, t.conn, password, launcher)
 		home := ""
 		if err == nil {
 			stopClose := context.AfterFunc(t.ctx, closeFS)
@@ -84,7 +88,7 @@ func (a *App) connectTerminalTransfer(t *terminalSSHTransfer) {
 			}
 			t.busy = false
 			if err != nil {
-				t.passwordNeeded = errors.Is(err, errSSHAuth)
+				t.passwordNeeded = len(launcher) == 0 && errors.Is(err, errSSHAuth)
 				t.message = err.Error()
 				return
 			}
@@ -125,6 +129,9 @@ func (a *App) terminalSSHTransferDialog(c *ui.Context, k *colors) {
 		a.closeTerminalSSHTransfer()
 		return
 	}
+	if t.copying {
+		return
+	}
 	ui.DialogBase(c, &t.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(k.backdrop)
 		panel.Width(490).MaxWidthPercent(90).Padding(18).Gap(10).Radius(14).
@@ -139,13 +146,6 @@ func (a *App) terminalSSHTransferDialog(c *ui.Context, k *colors) {
 		}
 		if t.message != "" {
 			ui.Text(c, t.message).FontSize(12).TextColor(k.attention)
-		}
-		if t.result != "" {
-			ui.Text(c, t.result).FontSize(13).TextColor(k.text)
-			if ui.Button(c, "Done").Clicked() {
-				t.open = false
-			}
-			return
 		}
 		submitPassword := false
 		if t.passwordNeeded {
@@ -177,7 +177,7 @@ func (a *App) terminalSSHTransferDialog(c *ui.Context, k *colors) {
 			}
 		})
 	})
-	if !t.open {
+	if !t.open && !t.copying {
 		a.closeTerminalSSHTransfer()
 	}
 }
@@ -222,13 +222,20 @@ func (a *App) terminalTransferFolder(c *ui.Context, k *colors, t *terminalSSHTra
 
 func (a *App) runTerminalSSHTransfer(t *terminalSSHTransfer) {
 	win, dir, selected := a.win, t.dir, t.selected
-	t.busy, t.message = true, ""
+	t.busy, t.copying, t.open = true, true, false
+	action := "Download"
+	if t.local != "" {
+		action = "Upload"
+	}
+	previous := t.pane.sshFileTransfer
+	progress := &fileTransferProgress{action: action}
+	t.pane.sshFileTransfer = progress
 	go func() {
 		var dest string
 		var err error
 		if t.local != "" {
 			if uploader, ok := t.fs.(remoteUploadFS); ok {
-				dest, err = uploadLocalPath(uploader, dir, t.local)
+				dest, err = uploadFileWithProgress(uploader, dir, t.local, progress)
 			} else {
 				err = fmt.Errorf("SFTP session does not support uploads")
 			}
@@ -242,24 +249,30 @@ func (a *App) runTerminalSSHTransfer(t *terminalSSHTransfer) {
 				DefaultPath: filepath.Join(t.localDir, name),
 			})
 			if err == nil && dest != "" && t.ctx.Err() == nil {
-				err = downloadRemoteFile(t.fs, selected, dest)
+				err = copyRemoteFile(t.fs, selected, dest, progress)
 			}
 		}
 		a.post(func() {
-			if a.terminalTransfer != t {
-				return
-			}
-			t.busy = false
-			if err != nil {
-				t.message = err.Error()
-				return
-			}
-			if dest != "" {
-				t.result = "Saved to " + dest
+			progress.finished = time.Now()
+			switch {
+			case err != nil:
+				progress.failure = err.Error()
+			case t.ctx.Err() != nil:
+				progress.failure = t.ctx.Err().Error()
+			case dest == "":
+				t.pane.sshFileTransfer = previous
+				if a.fileTransferDialog == progress {
+					a.fileTransferDialog = nil
+				}
+			default:
+				progress.destination = dest
 				if tree := a.fileTree; t.local == "" && tree != nil && tree.root == filepath.Dir(dest) {
 					tree.next = time.Time{}
 					tree.revision++
 				}
+			}
+			if a.terminalTransfer == t {
+				a.closeTerminalSSHTransfer()
 			}
 		})
 		a.invalidate()

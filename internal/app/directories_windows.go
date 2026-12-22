@@ -51,3 +51,44 @@ for environment in $(grep -z -F -x -l -- "SHELLGRIP_SESSION=$1" /proc/[0-9]*/env
     fi
 done
 [ -n "$directory" ] && printf '%s\n' "$directory"`
+
+// wslForegroundSSH finds a foreground ssh client belonging to this pane.
+func wslForegroundSSH(profile terminalProfile, sid string) (string, []string) {
+	if sid == "" || len(profile.Command) == 0 {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	args := append([]string(nil), profile.Command[1:]...)
+	args = append(args, "--exec", "sh", "-c", wslForegroundSSHScript, "shellgrip", sid)
+	cmd := exec.CommandContext(ctx, profile.Command[0], args...)
+	configureEditorCommand(cmd)
+	cmd.Env = environmentWithoutSession()
+	out, err := cmd.Output()
+	if err != nil {
+		return "", nil
+	}
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(fields) < 3 || !strings.HasPrefix(fields[0], "/") {
+		return "", nil
+	}
+	return fields[0], fields[1:]
+}
+
+// after the process name in stat, the fields begin with state, parent,
+// process group, session, tty, and foreground process group.
+const wslForegroundSSHScript = `for name in $(grep -l -x ssh /proc/[0-9]*/comm 2>/dev/null); do
+    process=${name%/comm}
+    grep -z -F -x -q -- "SHELLGRIP_SESSION=$1" "$process/environ" 2>/dev/null || continue
+    IFS= read -r stat < "$process/stat" || continue
+    fields=${stat##*) }
+    (
+        set -f
+        set -- $fields
+        [ "$3" -gt 0 ] && [ "$3" = "$6" ] || exit 1
+        cwd=$(readlink "$process/cwd") || exit 1
+        printf '%s\000' "$cwd"
+        cat "$process/cmdline"
+    ) && exit 0
+done
+exit 1`
