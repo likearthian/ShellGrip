@@ -34,9 +34,28 @@ func (f sftpRemote) CreateRelay(name string) (io.WriteCloser, error) {
 	return f.Client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 }
 func (f sftpRemote) CreateUpload(name string) (io.WriteCloser, error) {
-	return f.Client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	file, err := f.Client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return nil, err
+	}
+	return sftpUploadFile{file}, nil
 }
 func (f sftpRemote) RenameRelay(old, new string) error { return f.Client.PosixRename(old, new) }
+
+type sftpUploadFile struct{ *sftp.File }
+
+func (f sftpUploadFile) ReadFrom(r io.Reader) (int64, error) {
+	n, err := f.File.ReadFromWithConcurrency(r, 0)
+	if err != nil {
+		// Later writes may have succeeded beyond the first failed offset.
+		offset, seekErr := f.Seek(0, io.SeekCurrent)
+		if seekErr != nil {
+			return n, errors.Join(err, seekErr)
+		}
+		return n, errors.Join(err, f.Truncate(offset))
+	}
+	return n, nil
+}
 
 // errSSHAuth tells that the host would not take the keys, and asks for a
 // password.

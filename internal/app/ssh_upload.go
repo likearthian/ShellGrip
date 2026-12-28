@@ -268,7 +268,7 @@ func uploadReader(fs remoteUploadFS, remoteDir, name string, r io.Reader) (strin
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(w, r); err != nil {
+	if _, err := copyUpload(w, r); err != nil {
 		w.Close()
 		return "", err
 	}
@@ -276,6 +276,14 @@ func uploadReader(fs remoteUploadFS, remoteDir, name string, r io.Reader) (strin
 		return "", err
 	}
 	return remotePath, nil
+}
+
+// copyUpload prefers the destination's pipeline even when the source has WriteTo.
+func copyUpload(w io.Writer, r io.Reader) (int64, error) {
+	if dst, ok := w.(io.ReaderFrom); ok {
+		return dst.ReadFrom(r)
+	}
+	return io.Copy(w, r)
 }
 
 func createUniqueRemoteFile(fs remoteUploadFS, remoteDir, name string) (io.WriteCloser, string, error) {

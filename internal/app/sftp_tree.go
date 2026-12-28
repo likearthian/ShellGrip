@@ -356,8 +356,8 @@ func (a *App) remoteTreeContextMenu(c *ui.Context, row ui.Element, s *remoteTree
 	}
 	if entry.directory {
 		if s.session != nil && s.session.fs != nil {
-			actions = append(actions, fileTreeAction{label: "Upload Here", icon: "arrow-up", disabled: s.session.transferring, run: func() {
-				a.uploadRemoteTreeFile(s.session, entry.path)
+			actions = append(actions, fileTreeAction{label: "Upload Here", icon: "arrow-up", disabled: s.session.uploadPicking, run: func() {
+				a.uploadRemoteTreeFiles(s.session, entry.path)
 			}})
 		}
 		actions = append(actions, fileTreeAction{label: "Refresh Folder", icon: "rotate-ccw", run: func() {

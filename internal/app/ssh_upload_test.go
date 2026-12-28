@@ -64,6 +64,67 @@ func (w *fakeUploadWriter) Close() error {
 	return nil
 }
 
+type pipelinedUploadWriter struct {
+	*bytes.Buffer
+	called bool
+}
+
+func (w *pipelinedUploadWriter) ReadFrom(r io.Reader) (int64, error) {
+	w.called = true
+	return w.Buffer.ReadFrom(r)
+}
+
+func (w *pipelinedUploadWriter) Close() error { return nil }
+
+func TestCopyUploadUsesPipelineWithProgress(t *testing.T) {
+	for _, withProgress := range []bool{false, true} {
+		data := []byte(strings.Repeat("upload", 32768))
+		pipeline := &pipelinedUploadWriter{Buffer: new(bytes.Buffer)}
+		progress := &fileTransferProgress{}
+		var dest io.Writer = pipeline
+		if withProgress {
+			dest = progressUploadFile{pipeline, progress}
+		}
+		n, err := copyUpload(dest, bytes.NewReader(data))
+		if err != nil || n != int64(len(data)) || !pipeline.called || !bytes.Equal(pipeline.Bytes(), data) {
+			t.Fatalf("progress=%t: copied %d bytes, pipeline=%t, err=%v", withProgress, n, pipeline.called, err)
+		}
+		if withProgress && progress.bytes.Load() != n {
+			t.Fatalf("progress counted %d bytes, want %d", progress.bytes.Load(), n)
+		}
+	}
+}
+
+func TestRemoteTreeUploadQueueAcceptsFilesDuringTransfer(t *testing.T) {
+	a := &App{}
+	fs := newFakeUploadFS()
+	s := &sftpSession{app: a, fs: fs}
+	dir := t.TempDir()
+	var paths []string
+	for _, name := range []string{"first", "second", "third"} {
+		local := filepath.Join(dir, name)
+		if err := os.WriteFile(local, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, local)
+	}
+	a.queueRemoteTreeUploads(s, "/one", paths[:2])
+	first := s.transfer
+	a.queueRemoteTreeUploads(s, "/two", paths[2:])
+	if !s.transferring || s.transfer != first || first.queued != 2 {
+		t.Fatal("adding files did not preserve the active transfer and queue both remaining files")
+	}
+	waitForPosted(t, a, func() bool { return !s.transferring })
+	for remote, want := range map[string]string{"/one/first": "first", "/one/second": "second", "/two/third": "third"} {
+		if got := string(fs.files[remote]); got != want {
+			t.Errorf("uploaded %s = %q, want %q", remote, got, want)
+		}
+	}
+	if s.transfer.destination != "/two/third" || len(s.uploadQueue) != 0 || a.err != "" {
+		t.Fatalf("queue did not finish successfully in order: destination=%q, %d queued, error=%q", s.transfer.destination, len(s.uploadQueue), a.err)
+	}
+}
+
 type recordConn struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer

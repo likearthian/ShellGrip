@@ -33,6 +33,8 @@ type sftpSession struct {
 	treeReading      bool
 	transferring     bool
 	transfer         *fileTransferProgress
+	uploadPicking    bool
+	uploadQueue      []remoteTreeUpload
 }
 
 // sftpFor returns the pane's session, making one when it has none yet.
@@ -161,6 +163,7 @@ func sftpHome(ctx context.Context, fs remoteFS, closeFS func()) (string, error) 
 
 func (s *sftpSession) close() {
 	s.closed = true
+	s.uploadQueue = nil
 	if s.watchCancel != nil {
 		s.watchCancel()
 	}
@@ -177,6 +180,7 @@ func (s *sftpSession) close() {
 // drop marks the connection lost, keeping the reason for the sidebar. The
 // ssh process is closed off the frame, as its Wait may take a moment.
 func (s *sftpSession) drop(message string) {
+	s.uploadQueue = nil
 	if s.watchCancel != nil {
 		s.watchCancel()
 	}

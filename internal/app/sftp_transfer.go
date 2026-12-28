@@ -14,23 +14,66 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) uploadRemoteTreeFile(s *sftpSession, dir string) {
+type remoteTreeUpload struct {
+	dir, localPath string
+}
+
+func (a *App) uploadRemoteTreeFiles(s *sftpSession, dir string) {
+	if a.win == nil || s.fs == nil || s.uploadPicking {
+		return
+	}
 	win := a.win
-	a.runRemoteTreeTransfer(s, "Upload", dir, func(fs remoteFS, progress *fileTransferProgress) (string, error) {
+	connection := s.watchCtx
+	s.uploadPicking = true
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "Upload to " + dir, Multiple: true})
+		a.onUI(func() {
+			s.uploadPicking = false
+			if s.closed || s.fs == nil || (connection != nil && connection.Err() != nil) {
+				return
+			}
+			if err != nil {
+				a.err = "Upload failed: " + err.Error()
+				return
+			}
+			if len(paths) > 0 {
+				a.queueRemoteTreeUploads(s, dir, paths)
+			}
+		})
+	}()
+}
+
+func (a *App) queueRemoteTreeUploads(s *sftpSession, dir string, paths []string) {
+	for _, localPath := range paths {
+		s.uploadQueue = append(s.uploadQueue, remoteTreeUpload{dir, localPath})
+	}
+	if s.transferring {
+		s.transfer.queued = len(s.uploadQueue)
+	}
+	a.startRemoteTreeUpload(s)
+}
+
+func (a *App) startRemoteTreeUpload(s *sftpSession) {
+	if s.closed || s.fs == nil || s.transferring || len(s.uploadQueue) == 0 {
+		return
+	}
+	job := s.uploadQueue[0]
+	s.uploadQueue[0] = remoteTreeUpload{}
+	s.uploadQueue = s.uploadQueue[1:]
+	a.runRemoteTreeTransfer(s, "Upload", job.dir, func(fs remoteFS, progress *fileTransferProgress) (string, error) {
 		uploader, ok := fs.(remoteUploadFS)
 		if !ok {
 			return "", fmt.Errorf("SFTP session does not support uploads")
 		}
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "Upload to " + dir})
-		if err != nil || len(paths) == 0 {
-			return "", err
-		}
-		return uploadFileWithProgress(uploader, dir, paths[0], progress)
+		return uploadFileWithProgress(uploader, job.dir, job.localPath, progress)
 	})
 }
 
 func (a *App) downloadRemoteTreeFile(s *sftpSession, remotePath string) {
 	win := a.win
+	if win == nil {
+		return
+	}
 	a.runRemoteTreeTransfer(s, "Download", "", func(fs remoteFS, progress *fileTransferProgress) (string, error) {
 		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent: win, Title: "Download " + path.Base(remotePath), DefaultPath: path.Base(remotePath),
@@ -43,18 +86,23 @@ func (a *App) downloadRemoteTreeFile(s *sftpSession, remotePath string) {
 }
 
 func (a *App) runRemoteTreeTransfer(s *sftpSession, action, uploadDir string, transfer func(remoteFS, *fileTransferProgress) (string, error)) {
-	if a.win == nil || s.fs == nil || s.transferring {
+	if s.closed || s.fs == nil || s.transferring {
 		return
 	}
 	fs := s.fs
 	s.transferring = true
-	progress := &fileTransferProgress{action: action}
+	progress := &fileTransferProgress{action: action, queued: len(s.uploadQueue)}
+	if a.fileTransferDialog != nil && a.fileTransferDialog == s.transfer {
+		a.fileTransferDialog = progress
+	}
 	s.transfer = progress
 	go func() {
 		dest, err := transfer(fs, progress)
 		a.onUI(func() {
 			s.transferring = false
+			progress.queued = 0
 			progress.finished = time.Now()
+			defer a.startRemoteTreeUpload(s)
 			if err != nil {
 				progress.failure = err.Error()
 				if !s.closed {
@@ -124,6 +172,7 @@ type fileTransferProgress struct {
 	action         string
 	details        atomic.Pointer[fileTransferDetails]
 	bytes          atomic.Int64
+	queued         int
 	finished       time.Time
 	destination    string
 	failure        string
@@ -154,15 +203,32 @@ type progressUploadFS struct {
 	progress *fileTransferProgress
 }
 
+type progressUploadFile struct {
+	io.WriteCloser
+	progress *fileTransferProgress
+}
+
+func (f progressUploadFile) ReadFrom(r io.Reader) (int64, error) {
+	return copyUpload(f.WriteCloser, transferReader{r, f.progress})
+}
+
+type transferReader struct {
+	io.Reader
+	progress *fileTransferProgress
+}
+
+func (r transferReader) Read(data []byte) (int, error) {
+	n, err := r.Reader.Read(data)
+	r.progress.bytes.Add(int64(n))
+	return n, err
+}
+
 func (f progressUploadFS) CreateUpload(name string) (io.WriteCloser, error) {
 	file, err := f.remoteUploadFS.CreateUpload(name)
 	if err != nil {
 		return nil, err
 	}
-	return struct {
-		io.Writer
-		io.Closer
-	}{transferWriter{file, f.progress}, file}, nil
+	return progressUploadFile{file, f.progress}, nil
 }
 
 func (t *fileTransferProgress) status() (string, float64) {
@@ -233,6 +299,9 @@ func (a *App) transferProgressFooter(c *ui.Context, k *colors, t *fileTransferPr
 			ui.Spinner(c).Size(12, 12)
 		}
 		ui.Text(c, status).FontSize(12).TextColor(k.text).SingleLine().Ellipsis("...").MinWidth(0)
+		if t.queued > 0 {
+			ui.Text(c, fmt.Sprintf("%d queued", t.queued)).FontSize(12).TextColor(k.textMuted).Shrink(0)
+		}
 	})
 	if percent >= 0 {
 		ui.Box(c).Height(3).Shrink(0).Background(k.panelBorder).Children(func() {
@@ -254,6 +323,9 @@ func (a *App) transferProgressDialog(c *ui.Context, k *colors) {
 			Background(k.panel).Border(1, k.panelBorder).Shadow(0, 18, 44, -6, k.shadowFocused)
 		status, _ := t.status()
 		ui.Text(c, status).FontSize(17).FontWeight(700).TextColor(k.text)
+		if t.queued > 0 {
+			ui.Text(c, fmt.Sprintf("%d uploads queued", t.queued)).FontSize(13).TextColor(k.textMuted)
+		}
 		if details := t.details.Load(); details != nil {
 			destination := details.destination
 			if t.destination != "" {
